@@ -21,6 +21,15 @@ export default function Portada() {
       </div>
       <p className="muted small" style={{ marginTop: 10 }}>El modo prototipo empieza con un recorrido guiado de unos 5 minutos y muestra notas sobre cada pantalla.</p>
 
+      <section className="demo-note-box" aria-labelledby="app-cliente">
+        <h2 id="app-cliente">Nuevo: app para el cliente</h2>
+        <p>Registro del carro con la placa, plan de piezas por kilómetros o tiempo (lo que ocurra primero), agenda en línea e historial verificado de cada vehículo.</p>
+        <div className="demo-cover__actions">
+          {/* Página estática en public/mi-carro: enlace normal, no ruta de Next. */}
+          <a className="btn btn-primary" href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/mi-carro/`}>Ver la app del cliente</a>
+        </div>
+      </section>
+
       <section className="demo-cover__map" aria-labelledby="mapa">
         <h2 id="mapa">Qué incluye</h2>
         <div className="demo-cover__grid">
