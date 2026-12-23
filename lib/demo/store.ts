@@ -50,13 +50,28 @@ async function fresh(today: string): Promise<DemoState> {
   return { version: seed.version, anchor: seed.anchor, today, rates: seed.rates, tables: m.tables as Tables, counters: {} };
 }
 
+/** Día real con forma AAAA-MM-DD (rechaza, por ejemplo, 2026-02-30). */
+export function isValidDay(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(`${v}T12:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+
+/** Lo guardado solo se usa si es de la misma versión, trae tablas y una fecha válida. */
+function usableSaved(saved: DemoState | null, seedVersion: number, today: string): saved is DemoState {
+  return !!saved && typeof saved === "object" && saved.version === seedVersion && !!saved.tables && typeof saved.tables === "object"
+    && isValidDay(saved.today) && Number.isFinite(dayShift(saved.today, today));
+}
+
 /** Si lo guardado es de otro día, se corren sus fechas para que siga pareciendo de hoy. */
-function shiftSaved(saved: DemoState, today: string): DemoState {
+export function shiftSaved(saved: DemoState, today: string): DemoState {
   if (saved.today === today) return saved;
   const ms = dayShift(saved.today, today) * 86400000;
   const DATE = /^\d{4}-\d{2}-\d{2}$/, STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+  // Un valor con forma de fecha pero imposible (p. ej. 2026-13-45) se deja tal cual.
+  const move = (t: number, v: string, f: (d: Date) => string) => (Number.isFinite(t) ? f(new Date(t + ms)) : v);
   const walk = (v: unknown): unknown => typeof v === "string"
-    ? (STAMP.test(v) ? new Date(Date.parse(v) + ms).toISOString() : DATE.test(v) ? new Date(Date.parse(`${v}T12:00:00Z`) + ms).toISOString().slice(0, 10) : v)
+    ? (STAMP.test(v) ? move(Date.parse(v), v, d => d.toISOString()) : DATE.test(v) ? move(Date.parse(`${v}T12:00:00Z`), v, d => d.toISOString().slice(0, 10)) : v)
     : Array.isArray(v) ? v.map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v;
   return { ...saved, today, tables: walk(saved.tables) as Tables };
 }
@@ -71,7 +86,8 @@ export function getState(): Promise<DemoState> {
     if (getMode() === "muestra") {
       const raw = safe(() => ls()?.getItem(STORAGE_KEY) ?? null, null);
       const saved = raw ? safe(() => JSON.parse(raw) as DemoState, null) : null;
-      if (saved && saved.version === seedVersion && saved.tables) next = shiftSaved(saved, today);
+      // Si lo guardado está dañado (p. ej. today inválido o ausente) se descarta y se usa la semilla.
+      if (usableSaved(saved, seedVersion, today)) next = safe(() => shiftSaved(saved, today), null);
     }
     state = next ?? await fresh(today);
     return state;
