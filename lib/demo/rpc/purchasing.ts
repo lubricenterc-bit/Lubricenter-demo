@@ -30,12 +30,19 @@ function receive(c: Ctx, line: Row, qty: number, when: string, invoice: Row) {
   line.received_quantity = Number(line.received_quantity ?? 0) + qty;
 }
 
+/** Valida todas las líneas antes de tocar las tablas, para no dejar la muestra a medias. */
+function validateLines(items: Row[]) {
+  for (const it of items) {
+    if (!(Number(it.quantity) > 0)) fail("Falta la cantidad en una línea.");
+    if (!(Number(it.unit_cost) >= 0)) fail("Falta el costo en una línea.");
+  }
+}
+
 function writeLines(c: Ctx, inv: Row, items: Row[]) {
+  validateLines(items);
   let subtotal = 0;
   for (const it of items) {
     const qty = Number(it.quantity), cost = Number(it.unit_cost);
-    if (!(qty > 0)) fail("Falta la cantidad en una línea.");
-    if (!(cost >= 0)) fail("Falta el costo en una línea.");
     const line = c.insert("supplier_invoice_items", { id: it.id ?? c.id("sii"), supplier_invoice_id: inv.id, line_type: it.line_type, inventory_item_id: it.inventory_item_id ?? null, description: it.description,
       expense_category: it.expense_category ?? null, quantity: qty, unit_cost_original: cost, unit_cost_ref: r4(toRef(c, cost, String(inv.currency))), line_total_original: r2(qty * cost), received_quantity: 0, created_at: c.now() });
     subtotal += Number(line.line_total_original);
@@ -79,6 +86,7 @@ export const purchasing: Record<string, Handler> = {
     const number = String(a.p_invoice_number ?? "").trim(); if (!number) fail("Escribe el número de la factura.");
     if (c.t("supplier_invoices").some(i => i.supplier_id === a.p_supplier_id && i.invoice_number === number && !i.voided_at)) fail(`La factura ${number} de este proveedor ya está registrada.`);
     const items: Row[] = a.p_items ?? []; if (!items.length) fail("Agrega al menos una línea.");
+    validateLines(items);
     const inv = c.insert("supplier_invoices", { id: c.id("inv", "purchases"), supplier_id: a.p_supplier_id, invoice_number: number, invoice_date: a.p_invoice_date ?? c.today, due_date: a.p_due_date ?? null, currency: a.p_currency ?? "USD",
       bcv_rate_snapshot: c.rates.bcv, operative_rate_snapshot: c.rates.operative, subtotal_original: 0, tax_original: Number(a.p_tax ?? 0), discount_original: Number(a.p_discount ?? 0), freight_original: Number(a.p_freight ?? 0),
       total_original: 0, paid_original: 0, status: "OPEN", notes: a.p_notes ?? null, created_by: null, created_at: c.now(), updated_at: c.now(), voided_at: null, voided_by: null, void_reason: null });
@@ -118,6 +126,8 @@ export const purchasing: Record<string, Handler> = {
     if (c.profile !== "OWNER") fail("Solo el dueño puede editar facturas de proveedor.");
     const inv = c.byId("supplier_invoices", a.p_invoice_id) ?? fail("Factura no encontrada.");
     if (!String(a.p_reason ?? "").trim()) fail("Escribe el motivo del cambio.");
+    const items: Row[] = (a.p_items ?? []).map((x: Row) => ({ ...x, id: null }));
+    validateLines(items);
     const before = Number(inv!.total_original);
     const old = unitsOf(c, inv!.id);
     // Revierte lo recibido y vuelve a recibir según las cantidades nuevas.
@@ -125,7 +135,7 @@ export const purchasing: Record<string, Handler> = {
     c.s.tables.supplier_invoice_items = c.t("supplier_invoice_items").filter(l => l.supplier_invoice_id !== inv!.id);
     Object.assign(inv!, { supplier_id: a.p_supplier_id ?? inv!.supplier_id, invoice_number: a.p_invoice_number ?? inv!.invoice_number, invoice_date: a.p_invoice_date ?? inv!.invoice_date, due_date: a.p_due_date ?? null, currency: a.p_currency ?? inv!.currency,
       tax_original: Number(a.p_tax ?? 0), discount_original: Number(a.p_discount ?? 0), freight_original: Number(a.p_freight ?? 0), notes: a.p_notes ?? null, updated_at: c.now() });
-    inv!.subtotal_original = writeLines(c, inv!, (a.p_items ?? []).map((x: Row) => ({ ...x, id: null })));
+    inv!.subtotal_original = writeLines(c, inv!, items);
     inv!.total_original = r2(Number(inv!.subtotal_original) + Number(inv!.tax_original) - Number(inv!.discount_original) + Number(inv!.freight_original));
     for (const l of unitsOf(c, inv!.id).filter(l => l.line_type === "INVENTORY")) if (old.some(o => o.inventory_item_id === l.inventory_item_id && Number(o.received_quantity) > 0)) receive(c, l, Number(l.quantity), c.now(), inv!);
     inv!.edits = [...((inv!.edits as Row[]) ?? []), { at: c.now(), reason: String(a.p_reason).trim(), total_before: before, total_after: inv!.total_original, adjustments: 1 }];
